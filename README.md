@@ -25,6 +25,18 @@ git clone https://github.com/dheeai/ComfyUI-H3-CrispVAE.git
 
 Restart ComfyUI. There are no extra dependencies: PyTorch and `safetensors` only (no Triton, FlashAttention-4 or QuACK).
 
+## Example workflows
+
+ComfyUI's official MiniMax-H3 templates with one change: the video is decoded by CrispVAE.
+
+| workflow | file |
+|---|---|
+| Text to video | [`MiniMax-H3_text_to_video_CrispVAE.json`](example_workflows/MiniMax-H3_text_to_video_CrispVAE.json) |
+| Image to video | [`MiniMax-H3_image_to_video_CrispVAE.json`](example_workflows/MiniMax-H3_image_to_video_CrispVAE.json) |
+
+Open them from ComfyUI's template browser under **ComfyUI-H3-CrispVAE**, or drag a file onto the canvas. The note on the canvas
+links every model file and says which folder it goes in. The stock H3 video VAE is still needed for encoding.
+
 ## Wiring
 
 1. Add **Load MiniMax-H3 CrispVAE** and pick the INT8 or BF16 file.
