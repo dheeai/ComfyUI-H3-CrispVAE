@@ -1,0 +1,10 @@
+ComfyUI-H3-CrispVAE
+
+The code in this repository is released under GPL-3.0 (see LICENSE). The decoder geometry follows ComfyUI's
+comfy/ldm/minimax/vae.py (GPL-3.0); the decoder architecture is that of Sol-H3-VAE (code Apache-2.0, NVIDIA).
+
+No model weights are included here. The MiniMax-H3 CrispVAE weights are Model Derivatives of MiniMax H3, distributed at
+https://huggingface.co/indhic-ai/MiniMax-H3-CrispVAE under the MiniMax H3 Community License Agreement, including its
+Acceptable Use Policy and territorial restrictions.
+
+MiniMax H3 is licensed under the MiniMax H3 Community License Agreement, Copyright © 2026 MiniMax. All Rights Reserved.

@@ -1,0 +1,15 @@
+[project]
+name = "comfyui-h3-crispvae"
+description = "Fast, detail-restoring MiniMax-H3 CrispVAE video decoder loader & decode nodes for ComfyUI (plain PyTorch, supports 1.56 GiB INT8 ConvRot-256 and 3.05 GiB BF16 weights)."
+version = "0.1.0"
+license = { file = "LICENSE" }
+dependencies = ["torch", "safetensors"]
+
+[project.urls]
+Repository = "https://github.com/dheeai/ComfyUI-H3-CrispVAE"
+Weights = "https://huggingface.co/indhic-ai/MiniMax-H3-CrispVAE"
+
+[tool.comfy]
+PublisherId = "dheeai"
+DisplayName = "ComfyUI MiniMax-H3 CrispVAE"
+Icon = ""
