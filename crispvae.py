@@ -498,8 +498,10 @@ class H3PerceiverFastDecoder(nn.Module):
         return out * self.pix_std.to(out.dtype) + self.pix_mean.to(out.dtype)
 
     @torch.no_grad()
-    def iter_decode(self, z: torch.Tensor) -> Iterator[Tuple[int, torch.Tensor]]:
-        """z [1,24,T,H,W] normalised latents -> yields (first frame, rgb [F,3,16H,16W] in [0,1]) per native 5-latent block."""
+    def iter_decode(self, z: torch.Tensor, only_first_frame: bool = False) -> Iterator[Tuple[int, torch.Tensor]]:
+        """z [1,24,T,H,W] normalised latents -> yields (first frame, rgb [F,3,16H,16W] in [0,1]) per native 5-latent block.
+        only_first_frame: yield just frame 0 (stills). The detail head is causal and per-frame, so it equals frame 0 of the
+        full decode while running on one frame instead of a block of 17."""
         dev = z.device
         z = z.to(self.proj_out.weight.dtype)
         _, _, T, H, W = z.shape
@@ -509,19 +511,23 @@ class H3PerceiverFastDecoder(nn.Module):
         if self.use_anchor:
             anchor_hw = self.anchor(z, self.embed)[0].permute(1, 2, 0).reshape(H * W, -1)
         x = self._stream_layers(x, geo, anchor_hw, 0, self.L)
-        yield from self._decode_tokens(x, geo, anchor_hw)
+        yield from self._decode_tokens(x, geo, anchor_hw, only_first_frame)
 
-    def _decode_tokens(self, x, geo: Geo, anchor_hw) -> Iterator[Tuple[int, torch.Tensor]]:
+    def _decode_tokens(self, x, geo: Geo, anchor_hw, only_first_frame: bool = False) -> Iterator[Tuple[int, torch.Tensor]]:
         x = self._tap(x, geo, anchor_hw, 1)
         state, f0 = None, 0
         for r0, r1 in geo.rows:
             bases, qs = self._heads_from_tokens_block(x, geo, r0, r1)
+            if only_first_frame:
+                bases, qs = bases[:1], qs[:1] if qs is not None else None
             out = bases
             if self.use_detail:
                 delta, state = self.detail(qs, bases, state, max_frames=self.detail_frames)
                 out = bases + delta
             rgb = (out * self.pix_std.to(out.dtype) + self.pix_mean.to(out.dtype)).clamp_(0, 1)
             yield f0, rgb
+            if only_first_frame:
+                break
             f0 += rgb.shape[0]
 
     def _heads_from_tokens_block(self, x, geo, r0, r1):
@@ -651,12 +657,8 @@ def decode_latent(model: H3PerceiverFastDecoder, z: torch.Tensor, on_block=None)
         zi = z[i:i + 1].to(device)
         if still:
             zi = zi.repeat(1, 1, model.block, 1, 1)
-        for f0, rgb in model.iter_decode(zi):
-            if still:
-                rgb = rgb[:1]
+        for f0, rgb in model.iter_decode(zi, only_first_frame=still):
             out[i, f0:f0 + rgb.shape[0]] = rgb.permute(0, 2, 3, 1).float().cpu()
             if on_block is not None:
                 on_block()
-            if still:
-                break
     return out

@@ -36,6 +36,8 @@ In the int8 file, `blocks.*.{attn.to_qkv,attn.to_out,ff.w1,ff.w2}.weight` are I8
 
 ## What to add to the decoder
 
+[`comfy_fast.py`](comfy_fast.py) does this as a subclass of ComfyUI's `NonCausalViT3DDecoder`.
+
 The reference is [`crispvae.py`](crispvae.py): `ContentAnchor2D`, `DetailHead` (with `DenseResBlock`, `DWResBlock`,
 `TemporalMix`, `DWTemporal`), `_tap` and `_decode_tokens`. The backbone geometry (windows, shifts, registers, rope,
 trimming) is the one `NonCausalViT3DDecoder` already has.

@@ -1,7 +1,7 @@
 # ComfyUI-H3-CrispVAE
 
-A fast, crisp video decoder for [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) latents, as ComfyUI nodes in
-plain PyTorch.
+A fast, crisp video decoder for [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) latents, as ComfyUI nodes with no
+extra dependencies.
 
 **Weights and visual comparisons: <https://huggingface.co/indhic-ai/MiniMax-H3-CrispVAE>**
 
@@ -53,21 +53,32 @@ links every model file and says which folder it goes in. The stock H3 video VAE 
 - The decoder-only files cannot encode: with those, keep the stock **Load VAE** for encoding.
 - Works with joint video+audio nested latents (the video part is decoded) and with `T=1` stills. Audio still needs the H3 audio VAE.
 - Tiled-**decode** settings are ignored, since the decoder already streams block by block. Tiled encode works as in stock ComfyUI.
-- The INT8 files are expanded to BF16 when loaded. They save download and disk, not VRAM or time.
+- Inside ComfyUI, the decoder runs on ComfyUI's own Sol-H3-VAE transformer blocks: the INT8 files stay INT8
+  (`comfy_kitchen` ConvRot-256) and memory is managed by ComfyUI's model patcher like any other VAE. Outside ComfyUI, on a
+  ComfyUI without the Sol-H3-VAE decoder, or without a CUDA / ROCm GPU (for example `--cpu`), it falls back to plain PyTorch, where INT8 files are expanded to BF16.
 
 Adding this to ComfyUI or another node pack? See [NATIVE_INTEGRATION.md](NATIVE_INTEGRATION.md).
 
-## Timings (RTX 5090, ComfyUI / PyTorch BF16, 1280×736)
+## Timings (v0.3.0)
 
-| clip | decode time | peak VRAM |
-|---|---:|---:|
-| 5 s (124 frames) | 3.55 s | 5.7 GiB |
-| 15 s (362 frames) | 10.39 s | 6.9 GiB |
+1280×736, NVIDIA GeForce RTX 5090, PyTorch 2.13.0+cu130, ComfyUI with DynamicVRAM (`CoreModelPatcher`). Decode only; warm is the median of 3 warm runs.
 
-A complete 5 s node call, including moving the weights to the GPU and back to the CPU, takes 4.65 s.
+| clip | CrispVAE v0.3.0, ComfyUI INT8: warm (cold) | peak VRAM added | stock 36L H3 VAE, ComfyUI INT8: warm (cold) | peak VRAM added | CrispVAE plain PyTorch BF16 | peak VRAM added |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 s (124 frames) | **2.08 s** (2.40 s), 59.8 fps | 4.7 GiB | 4.95 s (5.47 s) | 3.3 GiB | 4.72 s | 6.1 GiB |
+| 12 s (294 frames) | **4.87 s** (5.23 s), 60.4 fps | 5.5 GiB | 12.10 s (12.25 s) | 3.3 GiB | 10.02 s | 7.1 GiB |
+| 15 s (362 frames) | **6.02 s** (6.13 s), 60.2 fps | 5.8 GiB | 15.03 s (15.25 s) | 3.4 GiB | 12.16 s | 7.4 GiB |
 
-For comparison, the stock FP16 36-layer H3 video VAE takes about 12–29 s (12.5 s for 5 s is NVIDIA's model card figure
-at 768p; about 29 s for 15 s). Tested on an RTX 5090 with PyTorch 2.13; other GPUs are untested.
+- The stock column is ComfyUI's `comfy_kitchen` INT8 decoder, spatially and temporally tiled. Unquantized FP16 stock 36-layer
+  decode is about 29 s for 15 s.
+- The plain PyTorch column is the fallback (standalone Python, outside ComfyUI), with INT8 expanded to BF16.
+- Of CrispVAE's peak VRAM, 1.56 GiB is the INT8/BF16 decoder weights and 3.2 / 3.9 / 4.2 GiB is activations (5 / 12 / 15 s).
+
+**Why CrispVAE uses 4.7–5.8 GiB against stock INT8's 3.3–3.4 GiB:** stock 36L decodes 256×256 × 17-frame tiles, whereas CrispVAE (like Sol-H3-VAE) decodes the whole clip untiled in one pass, holding the clip's `[T×H×W, 2048]` BF16 token stream in VRAM, which avoids tile blending and overlap recomputation and makes the 15 s decode 2.5× faster than stock INT8, with decoder weights of 1.56 GiB and no extra `pip` dependencies.
+
+Parity: the v0.3.0 ComfyUI INT8 decode matches plain PyTorch BF16 CrispVAE at 55.4–56.6 dB PSNR on three clips and a `T=1` still (99% of pixels within 1.4 / 255), and `.encode()` / `.encode_tiled()` match stock ComfyUI **Load VAE** bit for bit (max difference 0.0).
+
+Other GPUs are untested.
 
 ## Standalone Python
 
