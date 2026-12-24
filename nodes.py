@@ -2,9 +2,9 @@
 import torch
 
 if __package__:                                          # imported by ComfyUI as a custom_nodes package
-    from .crispvae import decode_latent, load_crispvae
+    from .crispvae import ENCODER_PREFIXES, decode_latent, load_crispvae
 else:                                                    # imported top-level, with this folder on sys.path
-    from crispvae import decode_latent, load_crispvae
+    from crispvae import ENCODER_PREFIXES, decode_latent, load_crispvae
 
 try:
     import folder_paths
@@ -19,19 +19,68 @@ CATEGORY = "MiniMax-H3/CrispVAE"
 DECODE_VRAM_BYTES = 8 * 1024 ** 3      # asked of ComfyUI before decoding, so other models get moved out first
 
 
+ENCODE_FILE = "minimax_h3_crispvae_enc_int8_convrot.safetensors"
+
+
 def _default_device():
     if model_management is not None:
         return model_management.get_torch_device()
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-class CrispVAEWrapper:
-    """Quacks like ComfyUI's VAE for decoding, so the stock VAE Decode nodes accept it. Decode only: keep the
-    regular VAE Loader for anything that encodes. Weights live on the CPU between decodes."""
+def _build_encoder_vae(path):
+    """ComfyUI's own H3 VAE built from only the encoder tensors of an all-in-one file, so encoding is exactly stock
+    ComfyUI and no second decoder is allocated. None for a decoder-only file, or outside ComfyUI."""
+    if model_management is None:
+        return None
+    import comfy.sd
+    import comfy.utils
 
-    def __init__(self, model, device=None):
+    sd = comfy.utils.load_torch_file(path)
+    if "encoder.conv_in.weight" not in sd:
+        return None
+    vae = comfy.sd.VAE(sd={k: v for k, v in sd.items() if k.split(".")[0] in ENCODER_PREFIXES})
+    vae.throw_exception_if_invalid()
+    return vae
+
+
+class CrispVAEWrapper:
+    """Quacks like ComfyUI's VAE, so the stock encode, decode and H3 conditioning nodes accept it. Decoding is
+    CrispVAE (weights on the CPU between decodes). Encoding, and every encoder-side attribute, is ComfyUI's own H3
+    VAE, present only when the file holds the encoder."""
+
+    def __init__(self, model, device=None, encoder_vae=None):
         self.model = model
         self.device = torch.device(device) if device is not None else _default_device()
+        self._enc_vae = encoder_vae
+
+    def __getattr__(self, name):
+        """Reached only for names not defined here: latent_channels, downscale_ratio, spacial_compression_encode..."""
+        enc = self.__dict__.get("_enc_vae")
+        if enc is None or name.startswith("__"):
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        return getattr(enc, name)
+
+    def _encoder(self):
+        if self._enc_vae is None:
+            raise NotImplementedError(f"This CrispVAE can only decode. To encode, load {ENCODE_FILE} (it holds the "
+                                      "H3 encoder) with 'Load MiniMax-H3 CrispVAE' inside ComfyUI.")
+        return self._enc_vae
+
+    def encode(self, pixel_samples):
+        return self._encoder().encode(pixel_samples)
+
+    def encode_tiled(self, pixel_samples, *args, **kwargs):
+        return self._encoder().encode_tiled(pixel_samples, *args, **kwargs)
+
+    def get_sd(self):
+        raise NotImplementedError("CrispVAE cannot be re-saved from ComfyUI: copy the .safetensors file instead.")
+
+    def clone(self):
+        return self                                      # nothing here is patched per copy
+
+    def throw_exception_if_invalid(self):
+        pass
 
     def decode(self, samples_in, vae_options=None):
         """[B,24,T,H,W] -> [B,F,16H,16W,3] float32 CPU in [0,1], the same layout as ComfyUI's video VAE.decode."""
@@ -61,17 +110,12 @@ class CrispVAEWrapper:
     def temporal_compression_decode(self):
         return 4
 
-    def encode(self, *args, **kwargs):
-        raise NotImplementedError("CrispVAE is a decoder only. Load the MiniMax-H3 VAE with 'Load VAE' to encode.")
-
-    encode_tiled = encode
-
 
 def _vae_files():
     names = []
     if folder_paths is not None:
         names = [n for n in folder_paths.get_filename_list("vae") if n.endswith(".safetensors")]
-    return sorted(names, key=lambda n: ("crispvae" not in n.lower(), n)) or ["minimax_h3_crispvae_int8_convrot.safetensors"]
+    return sorted(names, key=lambda n: ("crispvae_enc" not in n.lower(), "crispvae" not in n.lower(), n)) or [ENCODE_FILE]
 
 
 class MiniMaxH3CrispVAELoader:
@@ -82,7 +126,8 @@ class MiniMaxH3CrispVAELoader:
     RETURN_TYPES = ("VAE",)
     FUNCTION = "load"
     CATEGORY = CATEGORY
-    DESCRIPTION = "Loads a MiniMax-H3 CrispVAE decoder (bf16 or int8). Decode only."
+    DESCRIPTION = ("Loads MiniMax-H3 CrispVAE (bf16 or int8). The 'enc' files also encode, so one loader serves "
+                   "I2V / FL2V / Ref2V and decoding.")
 
     def load(self, vae_name):
         if folder_paths is not None:
@@ -91,7 +136,8 @@ class MiniMaxH3CrispVAELoader:
                 raise FileNotFoundError(f"{vae_name} is not in ComfyUI's models/vae folder")
         else:
             path = vae_name
-        return (CrispVAEWrapper(load_crispvae(path, device="cpu", dtype=torch.bfloat16)),)
+        model = load_crispvae(path, device="cpu", dtype=torch.bfloat16)
+        return (CrispVAEWrapper(model, encoder_vae=_build_encoder_vae(path)),)
 
 
 class MiniMaxH3CrispVAEDecode:

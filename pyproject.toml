@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-h3-crispvae"
-description = "Fast, detail-restoring MiniMax-H3 CrispVAE video decoder loader & decode nodes for ComfyUI (plain PyTorch, supports 1.56 GiB INT8 ConvRot-256 and 3.05 GiB BF16 weights)."
-version = "0.1.0"
+description = "MiniMax-H3 CrispVAE for ComfyUI: one VAE loader for H3 encoding and fast, detail-restoring CrispVAE decoding (plain PyTorch, 2.23 GiB INT8 ConvRot-256 or 3.73 GiB BF16 all-in-one weights)."
+version = "0.2.0"
 license = { file = "LICENSE" }
 dependencies = ["torch", "safetensors"]
 

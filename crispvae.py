@@ -27,6 +27,9 @@ from torch.utils.checkpoint import checkpoint
 
 
 
+ENCODER_PREFIXES = ("encoder", "quant_conv", "latents_mean", "latents_std")
+
+
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 
 
@@ -604,9 +607,9 @@ def load_crispvae(safetensors_path: str, device="cuda", dtype: torch.dtype = tor
 
     with safe_open(str(safetensors_path), framework="pt", device="cpu") as f:
         metadata = f.metadata()
-        raw = {k[len("decoder."):] if k.startswith("decoder.") else k: f.get_tensor(k) for k in f.keys()}
-    # a Sol file may be merged with the H3 encoder: those tensors are not part of this decoder
-    raw = {k: v for k, v in raw.items() if k.split(".")[0] not in ("encoder", "quant_conv", "latents_mean", "latents_std")}
+        # an all-in-one (or merged Sol) file also holds the H3 encoder: not part of this decoder, so not read here
+        raw = {k[len("decoder."):] if k.startswith("decoder.") else k: f.get_tensor(k) for k in f.keys()
+               if k.split(".")[0] not in ENCODER_PREFIXES}
 
     state: Dict[str, torch.Tensor] = {}
     for key, value in raw.items():
