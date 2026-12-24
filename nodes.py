@@ -1,4 +1,7 @@
 """ComfyUI nodes for MiniMax-H3 CrispVAE. Importable without ComfyUI (for tests): every `comfy` use has a fallback."""
+import logging
+import os
+
 import torch
 
 if __package__:                                          # imported by ComfyUI as a custom_nodes package
@@ -14,6 +17,15 @@ try:
     import comfy.model_management as model_management
 except ImportError:
     model_management = None
+try:                                                     # native INT8 + ModelPatcher path, ComfyUI only
+    if __package__:
+        from .comfy_fast import load_comfy_crispvae
+    else:
+        from comfy_fast import load_comfy_crispvae
+except (ImportError, AttributeError) as e:               # AttributeError: a ComfyUI without the Sol-H3-VAE decoder
+    load_comfy_crispvae = None
+    if model_management is not None:
+        logging.warning("CrispVAE: native ComfyUI path unavailable (%s); using plain PyTorch.", e)
 
 CATEGORY = "MiniMax-H3/CrispVAE"
 DECODE_VRAM_BYTES = 8 * 1024 ** 3      # asked of ComfyUI before decoding, so other models get moved out first
@@ -46,20 +58,26 @@ def _build_encoder_vae(path):
 
 class CrispVAEWrapper:
     """Quacks like ComfyUI's VAE, so the stock encode, decode and H3 conditioning nodes accept it. Decoding is
-    CrispVAE (weights on the CPU between decodes). Encoding, and every encoder-side attribute, is ComfyUI's own H3
-    VAE, present only when the file holds the encoder."""
+    CrispVAE: `decoder_vae` (a comfy.sd.VAE with native INT8 and ModelPatcher memory management) inside ComfyUI, else
+    the plain-PyTorch `model` (weights on the CPU between decodes). Encoding, and every encoder-side attribute, is
+    ComfyUI's own H3 VAE (`encoder_vae`), present only when the file holds the encoder."""
 
-    def __init__(self, model, device=None, encoder_vae=None):
+    def __init__(self, model=None, device=None, encoder_vae=None, decoder_vae=None):
+        if model is None and decoder_vae is None:
+            raise ValueError("CrispVAEWrapper needs a model or a decoder_vae")
         self.model = model
         self.device = torch.device(device) if device is not None else _default_device()
         self._enc_vae = encoder_vae
+        self._dec_vae = decoder_vae
 
     def __getattr__(self, name):
-        """Reached only for names not defined here: latent_channels, downscale_ratio, spacial_compression_encode..."""
-        enc = self.__dict__.get("_enc_vae")
-        if enc is None or name.startswith("__"):
-            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
-        return getattr(enc, name)
+        """Reached only for names not defined here: latent_channels, downscale_ratio, spacial_compression_encode...
+        The encoder VAE answers first; the decoder VAE covers the rest."""
+        if not name.startswith("__"):
+            for vae in (self.__dict__.get("_enc_vae"), self.__dict__.get("_dec_vae")):
+                if vae is not None and hasattr(vae, name):
+                    return getattr(vae, name)
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def _encoder(self):
         if self._enc_vae is None:
@@ -77,7 +95,10 @@ class CrispVAEWrapper:
         raise NotImplementedError("CrispVAE cannot be re-saved from ComfyUI: copy the .safetensors file instead.")
 
     def clone(self):
-        return self                                      # nothing here is patched per copy
+        if self._enc_vae is None and self._dec_vae is None:
+            return self                                  # nothing here is patched per copy
+        enc, dec = (v.clone() if hasattr(v, "clone") else v for v in (self._enc_vae, self._dec_vae))
+        return CrispVAEWrapper(self.model, self.device, encoder_vae=enc, decoder_vae=dec)
 
     def throw_exception_if_invalid(self):
         pass
@@ -86,6 +107,8 @@ class CrispVAEWrapper:
         """[B,24,T,H,W] -> [B,F,16H,16W,3] float32 CPU in [0,1], the same layout as ComfyUI's video VAE.decode."""
         if getattr(samples_in, "is_nested", False):
             samples_in = samples_in.unbind()[0]          # joint video+audio latent: video comes first
+        if self._dec_vae is not None:
+            return self._dec_vae.decode(samples_in, vae_options=vae_options or {})
         on_block = None
         if model_management is not None:
             on_block = model_management.throw_exception_if_processing_interrupted
@@ -136,6 +159,12 @@ class MiniMaxH3CrispVAELoader:
                 raise FileNotFoundError(f"{vae_name} is not in ComfyUI's models/vae folder")
         else:
             path = vae_name
+        # comfy_kitchen's INT8 kernels only accelerate "cuda" (ROCm reports "cuda" too), and ComfyUI's INT8 tensors fail
+        # on a repeat decode under --cpu, so anything else takes the plain-PyTorch path.
+        if load_comfy_crispvae is not None and (_default_device().type == "cuda"
+                                                or os.environ.get("CRISPVAE_FORCE_COMFY_FAST") == "1"):
+            dec_vae, enc_vae = load_comfy_crispvae(path)
+            return (CrispVAEWrapper(encoder_vae=enc_vae, decoder_vae=dec_vae),)
         model = load_crispvae(path, device="cpu", dtype=torch.bfloat16)
         return (CrispVAEWrapper(model, encoder_vae=_build_encoder_vae(path)),)
 
